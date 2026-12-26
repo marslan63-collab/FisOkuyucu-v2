@@ -51,6 +51,11 @@ jobs:
           rootProject.name = "FisOkuyucu"
           include(":app")
           EOF
+          
+          cat <<'EOF' > gradle.properties
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m
+          EOF
 
           cat <<'EOF' > build.gradle.kts
           plugins {
