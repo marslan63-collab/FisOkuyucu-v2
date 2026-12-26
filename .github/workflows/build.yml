@@ -14,13 +14,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Java 17 Kur
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
       - name: Android SDK Kur
         uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
 
       - name: Gradle Kur
         uses: gradle/actions/setup-gradle@v4
@@ -389,7 +392,7 @@ jobs:
                       .map { parseTutar(it.value) }
                       .maxOrNull() ?: (matrahTop + kdvTop)
 
-                  val (kod, ad, kaynak) = depo.oner(vkn, "$satici $rawText")
+                  val (kod, ad, kaynak) = depo.oner(vkn, "$satici$rawText")
 
                   return FisKayit(
                       tarih = tarih,
@@ -442,178 +445,4 @@ jobs:
           import androidx.core.content.FileProvider
           import com.google.mlkit.vision.common.InputImage
           import com.google.mlkit.vision.text.TextRecognition
-          import com.google.mlkit.vision.text.latin.TextRecognizerOptions
-          import java.io.File
-
-          class MainActivity : AppCompatActivity() {
-
-              private lateinit var depo: EslesmeDeposu
-              private var sonDosyaAdi: String = "fis.jpg"
-              private var kameraUri: Uri? = null
-
-              private lateinit var etTarih: EditText
-              private lateinit var etFisNo: EditText
-              private lateinit var etVkn: EditText
-              private lateinit var etUnvan: EditText
-              private lateinit var etMatrahTop: EditText
-              private lateinit var etKdvTop: EditText
-              private lateinit var etToplam: EditText
-              private lateinit var etKod: EditText
-              private lateinit var etAd: EditText
-              private lateinit var tvDurum: TextView
-
-              private var sonKayit: FisKayit? = null
-
-              private val galeriSec = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-                  uri?.let {
-                      sonDosyaAdi = it.lastPathSegment?.substringAfterLast('/') ?: "galeri_fis.jpg"
-                      ocrCalistir(it)
-                  }
-              }
-
-              private val kameraCek = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-                  if (ok) kameraUri?.let { ocrCalistir(it) }
-              }
-
-              private val csvSec = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-                  uri?.let {
-                      val text = contentResolver.openInputStream(it)?.bufferedReader()?.readText().orEmpty()
-                      val adet = depo.csvIceAktar(text)
-                      Toast.makeText(this, "$adet hesap planı kuralı içe aktarıldı", Toast.LENGTH_SHORT).show()
-                  }
-              }
-
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  depo = EslesmeDeposu(this)
-
-                  val root = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(32, 48, 32, 48)
-                  }
-
-                  tvDurum = TextView(this).apply { text = "FisOkuyucu Hazır (Çevrimdışı OCR)" }
-                  root.addView(tvDurum)
-
-                  val btnKamera = Button(this).apply { text = "Kamera ile Fiş Çek" }
-                  val btnGaleri = Button(this).apply { text = "Galeriden Fiş Seç" }
-                  val btnCsvImport = Button(this).apply { text = "Hesap Planı CSV İçe Aktar" }
-                  val btnManuelKural = Button(this).apply { text = "Manuel Kod / Kelime Ekle" }
-
-                  root.addView(btnKamera)
-                  root.addView(btnGaleri)
-                  root.addView(btnCsvImport)
-                  root.addView(btnManuelKural)
-
-                  etTarih = alanEkle(root, "Tarih")
-                  etFisNo = alanEkle(root, "Fiş No")
-                  etVkn = alanEkle(root, "VKN / TCKN")
-                  etUnvan = alanEkle(root, "Satıcı Ünvan")
-                  etMatrahTop = alanEkle(root, "Matrah Toplam")
-                  etKdvTop = alanEkle(root, "KDV Toplam")
-                  etToplam = alanEkle(root, "Toplam")
-                  etKod = alanEkle(root, "Matrah Kodu")
-                  etAd = alanEkle(root, "Matrah Adı")
-
-                  val btnOnayKaydet = Button(this).apply { text = "Onayla ve CSV'ye Tek Satır Ekle" }
-                  root.addView(btnOnayKaydet)
-
-                  setContentView(ScrollView(this).apply { addView(root) })
-
-                  btnKamera.setOnClickListener {
-                      val dir = File(cacheDir, "receipts").apply { mkdirs() }
-                      val file = File(dir, "fis_${System.currentTimeMillis()}.jpg")
-                      sonDosyaAdi = file.name
-                      kameraUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
-                      kameraCek.launch(kameraUri)
-                  }
-                  btnGaleri.setOnClickListener { galeriSec.launch("image/*") }
-                  btnCsvImport.setOnClickListener { csvSec.launch("text/*") }
-                  btnManuelKural.setOnClickListener { manuelKuralDialog() }
-                  btnOnayKaydet.setOnClickListener { onaylaVeKaydet() }
-              }
-
-              private fun alanEkle(parent: LinearLayout, hint: String): EditText =
-                  EditText(this).apply {
-                      this.hint = hint
-                      parent.addView(this)
-                  }
-
-              private fun ocrCalistir(uri: Uri) {
-                  tvDurum.text = "OCR okunuyor..."
-                  val image = InputImage.fromFilePath(this, uri)
-                  val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                  recognizer.process(image)
-                      .addOnSuccessListener { result ->
-                          val kayit = FisParser.ayristir(result.text, sonDosyaAdi, depo)
-                          sonKayit = kayit
-                          etTarih.setText(kayit.tarih)
-                          etFisNo.setText(kayit.fisNo)
-                          etVkn.setText(kayit.vknTckn)
-                          etUnvan.setText(kayit.saticiUnvan)
-                          etMatrahTop.setText(kayit.matrahToplam)
-                          etKdvTop.setText(kayit.kdvToplam)
-                          etToplam.setText(kayit.toplam)
-                          etKod.setText(kayit.matrahKodu)
-                          etAd.setText(kayit.matrahAdi)
-                          tvDurum.text = "Eşleşme: ${kayit.eslesmeKaynagi}"
-                      }
-                      .addOnFailureListener {
-                          tvDurum.text = "OCR hatası: ${it.localizedMessage}"
-                      }
-              }
-
-              private fun manuelKuralDialog() {
-                  val box = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(32, 16, 32, 16)
-                  }
-                  val eKod = EditText(this).apply { hint = "Kod (örn: 770)" }
-                  val eAd = EditText(this).apply { hint = "Ad (örn: Kırtasiye)" }
-                  val eKelime = EditText(this).apply { hint = "Anahtar kelime (örn: kırtasiye)" }
-                  box.addView(eKod); box.addView(eAd); box.addView(eKelime)
-
-                  AlertDialog.Builder(this)
-                      .setTitle("Manuel Kural Ekle")
-                      .setView(box)
-                      .setPositiveButton("Kaydet") { _, _ ->
-                          val plan = depo.hesapPlaniGetir().toMutableList()
-                          plan.add(0, HesapKurali(eKod.text.toString().trim(), eAd.text.toString().trim(), eKelime.text.toString().trim()))
-                          depo.hesapPlaniKaydet(plan)
-                          Toast.makeText(this, "Kural kaydedildi", Toast.LENGTH_SHORT).show()
-                      }
-                      .setNegativeButton("İptal", null)
-                      .show()
-              }
-
-              private fun onaylaVeKaydet() {
-                  val temel = sonKayit ?: FisKayit(dosyaAdi = sonDosyaAdi)
-                  val onayli = temel.copy(
-                      tarih = etTarih.text.toString().trim(),
-                      fisNo = etFisNo.text.toString().trim(),
-                      vknTckn = etVkn.text.toString().trim(),
-                      saticiUnvan = etUnvan.text.toString().trim(),
-                      matrahToplam = etMatrahTop.text.toString().trim(),
-                      kdvToplam = etKdvTop.text.toString().trim(),
-                      toplam = etToplam.text.toString().trim(),
-                      matrahKodu = etKod.text.toString().trim(),
-                      matrahAdi = etAd.text.toString().trim()
-                  )
-                  depo.onayKaydet(onayli.vknTckn, onayli.saticiUnvan, onayli.matrahKodu, onayli.matrahAdi)
-                  val dosya = CsvExporter.satirEkle(this, onayli)
-                  Toast.makeText(this, "Kaydedildi: ${dosya.name}", Toast.LENGTH_LONG).show()
-              }
-          }
-          EOF
-
-      - name: Wrapper Olustur ve APK Derle
-        run: |
-          gradle wrapper --gradle-version 8.9 --distribution-type bin
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
-
-      - name: APK Dosyasini Yukle
-        uses: actions/upload-artifact@v4
-        with:
-          name: FisOkuyucu-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          import com.google.
