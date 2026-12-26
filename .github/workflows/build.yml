@@ -1,0 +1,619 @@
+name: Build FisOkuyucu APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Kodu Indir
+        uses: actions/checkout@v4
+
+      - name: Java 17 Kur
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Android SDK Kur
+        uses: android-actions/setup-android@v3
+
+      - name: Gradle Kur
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Proje Dosyalarini Olustur
+        run: |
+          mkdir -p gradle/wrapper app/src/main/res/xml app/src/main/java/com/muhasebe/fisokuyucu
+
+          cat <<'EOF' > settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "FisOkuyucu"
+          include(":app")
+          EOF
+
+          cat <<'EOF' > build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          EOF
+
+          cat <<'EOF' > gradle/wrapper/gradle-wrapper.properties
+          distributionBase=GRADLE_USER_HOME
+          distributionPath=wrapper/dists
+          distributionUrl=https\://services.gradle.org/distributions/gradle-8.9-bin.zip
+          zipStoreBase=GRADLE_USER_HOME
+          zipStorePath=wrapper/dists
+          EOF
+
+          cat <<'EOF' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.muhasebe.fisokuyucu"
+              compileSdk = 35
+
+              defaultConfig {
+                  applicationId = "com.muhasebe.fisokuyucu"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              buildFeatures {
+                  viewBinding = true
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.15.0")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("com.google.android.material:material:1.12.0")
+              implementation("androidx.constraintlayout:constraintlayout:2.2.0")
+              implementation("androidx.activity:activity-ktx:1.9.3")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+              implementation("com.google.mlkit:text-recognition:16.0.1")
+          }
+          EOF
+
+          cat <<'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-feature
+                  android:name="android.hardware.camera"
+                  android:required="false" />
+              <uses-permission android:name="android.permission.CAMERA" />
+
+              <application
+                  android:allowBackup="true"
+                  android:label="FisOkuyucu"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.Material3.DayNight.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <provider
+                      android:name="androidx.core.content.FileProvider"
+                      android:authorities="${applicationId}.fileprovider"
+                      android:exported="false"
+                      android:grantUriPermissions="true">
+                      <meta-data
+                          android:name="android.support.FILE_PROVIDER_PATHS"
+                          android:resource="@xml/file_paths" />
+                  </provider>
+              </application>
+          </manifest>
+          EOF
+
+          cat <<'EOF' > app/src/main/res/xml/file_paths.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths xmlns:android="http://schemas.android.com/apk/res/android">
+              <cache-path name="receipt_images" path="receipts/" />
+              <external-files-path name="exports" path="Exports/" />
+          </paths>
+          EOF
+
+          cat <<'EOF' > app/src/main/java/com/muhasebe/fisokuyucu/FisModels.kt
+          package com.muhasebe.fisokuyucu
+
+          import android.content.Context
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.io.File
+          import java.io.FileOutputStream
+          import java.io.OutputStreamWriter
+          import java.nio.charset.StandardCharsets
+
+          data class FisKayit(
+              val tarih: String = "",
+              val fisNo: String = "",
+              val vknTckn: String = "",
+              val saticiUnvan: String = "",
+              val matrah1: String = "0.00",
+              val kdv1: String = "0.00",
+              val matrah10: String = "0.00",
+              val kdv10: String = "0.00",
+              val matrah20: String = "0.00",
+              val kdv20: String = "0.00",
+              val matrahToplam: String = "0.00",
+              val kdvToplam: String = "0.00",
+              val toplam: String = "0.00",
+              val matrahKodu: String = "",
+              val matrahAdi: String = "",
+              val eslesmeKaynagi: String = "MANUEL",
+              val dosyaAdi: String = ""
+          ) {
+              fun toCsvRow(): String {
+                  val cols = listOf(
+                      tarih, fisNo, vknTckn, saticiUnvan,
+                      matrah1, kdv1, matrah10, kdv10, matrah20, kdv20,
+                      matrahToplam, kdvToplam, toplam,
+                      matrahKodu, matrahAdi, eslesmeKaynagi, dosyaAdi
+                  )
+                  return cols.joinToString(";") { csvEscape(it) }
+              }
+
+              companion object {
+                  const val CSV_HEADER =
+                      "Tarih;Fis_No;VKN_TCKN;Satici_Unvan;Matrah_1;KDV_1;Matrah_10;KDV_10;Matrah_20;KDV_20;Matrah_Toplam;KDV_Toplam;Toplam;Matrah_Kodu;Matrah_Adi;Eslesme_Kaynagi;Dosya_Adi"
+
+                  private fun csvEscape(value: String): String {
+                      val clean = value.replace("\r", " ").replace("\n", " ").trim()
+                      return if (clean.contains(";") || clean.contains("\"")) {
+                          "\"" + clean.replace("\"", "\"\"") + "\""
+                      } else {
+                          clean
+                      }
+                  }
+              }
+          }
+
+          data class HesapKurali(
+              val kod: String,
+              val ad: String,
+              val anahtarKelime: String = ""
+          )
+
+          class EslesmeDeposu(context: Context) {
+              private val prefs = context.getSharedPreferences("fis_okuyucu_db", Context.MODE_PRIVATE)
+
+              fun hesapPlaniGetir(): List<HesapKurali> {
+                  val raw = prefs.getString("hesap_plani", null) ?: return varsayilanPlan()
+                  return parseKurallar(raw)
+              }
+
+              fun hesapPlaniKaydet(list: List<HesapKurali>) {
+                  val arr = JSONArray()
+                  list.forEach { item ->
+                      arr.put(JSONObject().apply {
+                          put("kod", item.kod)
+                          put("ad", item.ad)
+                          put("kelime", item.anahtarKelime)
+                      })
+                  }
+                  prefs.edit().putString("hesap_plani", arr.toString()).apply()
+              }
+
+              fun csvIceAktar(csvText: String): Int {
+                  val mevcut = hesapPlaniGetir().toMutableList()
+                  var eklendi = 0
+                  csvText.lineSequence().forEachIndexed { index, line ->
+                      val trimmed = line.trim()
+                      if (trimmed.isEmpty()) return@forEachIndexed
+                      val sep = if (trimmed.contains(";")) ";" else ","
+                      val parts = trimmed.split(sep).map { it.trim().removeSurrounding("\"") }
+                      if (index == 0 && parts.firstOrNull()?.lowercase()?.contains("kod") == true) return@forEachIndexed
+                      if (parts.size >= 2 && parts[0].isNotEmpty()) {
+                          val kod = parts[0]
+                          val ad = parts[1]
+                          val kelime = parts.getOrElse(2) { "" }
+                          mevcut.removeAll { it.kod == kod && it.anahtarKelime.equals(kelime, true) }
+                          mevcut.add(HesapKurali(kod, ad, kelime))
+                          eklendi++
+                      }
+                  }
+                  hesapPlaniKaydet(mevcut)
+                  return eklendi
+              }
+
+              fun onayKaydet(vkn: String, unvan: String, kod: String, ad: String) {
+                  if (kod.isBlank()) return
+                  val vknMap = JSONObject(prefs.getString("vkn_hafiza", "{}") ?: "{}")
+                  val cleanVkn = vkn.filter { it.isDigit() }
+                  if (cleanVkn.isNotEmpty()) {
+                      vknMap.put(cleanVkn, JSONObject().apply {
+                          put("kod", kod)
+                          put("ad", ad)
+                      })
+                      prefs.edit().putString("vkn_hafiza", vknMap.toString()).apply()
+                  }
+                  val kelime = unvan.trim().split(" ").firstOrNull { it.length >= 4 }?.lowercase() ?: ""
+                  if (kelime.isNotEmpty()) {
+                      val plan = hesapPlaniGetir().toMutableList()
+                      if (plan.none { it.kod == kod && it.anahtarKelime.equals(kelime, true) }) {
+                          plan.add(0, HesapKurali(kod, ad, kelime))
+                          hesapPlaniKaydet(plan)
+                      }
+                  }
+              }
+
+              fun oner(vkn: String, metin: String): Triple<String, String, String> {
+                  val cleanVkn = vkn.filter { it.isDigit() }
+                  if (cleanVkn.isNotEmpty()) {
+                      val vknMap = JSONObject(prefs.getString("vkn_hafiza", "{}") ?: "{}")
+                      val hit = vknMap.optJSONObject(cleanVkn)
+                      if (hit != null) {
+                          return Triple(hit.optString("kod"), hit.optString("ad"), "VKN_HAFIZA")
+                      }
+                  }
+                  val lower = metin.lowercase()
+                  val match = hesapPlaniGetir().firstOrNull {
+                      it.anahtarKelime.isNotBlank() && lower.contains(it.anahtarKelime.lowercase())
+                  }
+                  if (match != null) {
+                      return Triple(match.kod, match.ad, "KELIME_HAFIZA")
+                  }
+                  val ilk = hesapPlaniGetir().firstOrNull()
+                  return Triple(ilk?.kod ?: "770", ilk?.ad ?: "Genel Yönetim Giderleri", "VARSAYILAN")
+              }
+
+              private fun parseKurallar(raw: String): List<HesapKurali> {
+                  val arr = JSONArray(raw)
+                  return buildList {
+                      for (i in 0 until arr.length()) {
+                          val obj = arr.optJSONObject(i) ?: continue
+                          add(
+                              HesapKurali(
+                                  kod = obj.optString("kod"),
+                                  ad = obj.optString("ad"),
+                                  anahtarKelime = obj.optString("kelime")
+                              )
+                          )
+                      }
+                  }
+              }
+
+              private fun varsayilanPlan(): List<HesapKurali> = listOf(
+                  HesapKurali("770", "Genel Yönetim Giderleri", "ofis"),
+                  HesapKurali("760", "Pazarlama Satış Dağıtım", "kargo"),
+                  HesapKurali("153", "Ticari Mallar", "market")
+              )
+          }
+
+          object CsvExporter {
+              fun satirEkle(context: Context, kayit: FisKayit): File {
+                  val exportDir = File(context.getExternalFilesDir(null), "Exports").apply { mkdirs() }
+                  val file = File(exportDir, "FisOkuyucu_Cikti.csv")
+                  val yeniDosya = !file.exists() || file.length() == 0L
+
+                  FileOutputStream(file, true).use { fos ->
+                      if (yeniDosya) {
+                          fos.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+                      }
+                      OutputStreamWriter(fos, StandardCharsets.UTF_8).use { writer ->
+                          if (yeniDosya) {
+                              writer.write(FisKayit.CSV_HEADER)
+                              writer.write("\r\n")
+                          }
+                          writer.write(kayit.toCsvRow())
+                          writer.write("\r\n")
+                          writer.flush()
+                      }
+                  }
+                  return file
+              }
+          }
+          EOF
+
+          cat <<'EOF' > app/src/main/java/com/muhasebe/fisokuyucu/FisParser.kt
+          package com.muhasebe.fisokuyucu
+
+          import java.util.Locale
+
+          object FisParser {
+              private val tutarRegex = Regex("""\d{1,3}(?:[.,]\d{3})*[.,]\d{2}""")
+              private val tarihRegex = Regex("""\b(\d{2}[./-]\d{2}[./-]\d{4})\b""")
+              private val vknRegex = Regex("""\b(\d{10,11})\b""")
+              private val fisNoRegex = Regex("""(?:F[İI]Ş|FIS|NO|FNO)[:\s.-]*([A-Z0-9-]+)""", RegexOption.IGNORE_CASE)
+
+              fun ayristir(rawText: String, dosyaAdi: String, depo: EslesmeDeposu): FisKayit {
+                  val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                  val tarih = tarihRegex.find(rawText)?.groupValues?.get(1) ?: ""
+                  val fisNo = fisNoRegex.find(rawText)?.groupValues?.get(1) ?: ""
+                  val vkn = vknRegex.find(rawText)?.groupValues?.get(1) ?: ""
+                  val satici = lines.firstOrNull { it.length >= 3 && !it.all { c -> c.isDigit() } } ?: ""
+
+                  var m1 = 0.0; var k1 = 0.0
+                  var m10 = 0.0; var k10 = 0.0
+                  var m20 = 0.0; var k20 = 0.0
+
+                  lines.forEach { line ->
+                      val tutarlar = tutarRegex.findAll(line).map { parseTutar(it.value) }.toList()
+                      if (tutarlar.isEmpty()) return@forEach
+                      when {
+                          line.contains("%1") || line.contains("KDV1") -> {
+                              if (tutarlar.size >= 2) { m1 = tutarlar[0]; k1 = tutarlar[1] } else k1 = tutarlar[0]
+                          }
+                          line.contains("%10") || line.contains("KDV10") -> {
+                              if (tutarlar.size >= 2) { m10 = tutarlar[0]; k10 = tutarlar[1] } else k10 = tutarlar[0]
+                          }
+                          line.contains("%20") || line.contains("KDV20") -> {
+                              if (tutarlar.size >= 2) { m20 = tutarlar[0]; k20 = tutarlar[1] } else k20 = tutarlar[0]
+                          }
+                      }
+                  }
+
+                  val matrahTop = m1 + m10 + m20
+                  val kdvTop = k1 + k10 + k20
+                  val toplam = tutarRegex.findAll(rawText)
+                      .map { parseTutar(it.value) }
+                      .maxOrNull() ?: (matrahTop + kdvTop)
+
+                  val (kod, ad, kaynak) = depo.oner(vkn, "$satici $rawText")
+
+                  return FisKayit(
+                      tarih = tarih,
+                      fisNo = fisNo,
+                      vknTckn = vkn,
+                      saticiUnvan = satici,
+                      matrah1 = fmt(m1),
+                      kdv1 = fmt(k1),
+                      matrah10 = fmt(m10),
+                      kdv10 = fmt(k10),
+                      matrah20 = fmt(m20),
+                      kdv20 = fmt(k20),
+                      matrahToplam = fmt(matrahTop),
+                      kdvToplam = fmt(kdvTop),
+                      toplam = fmt(toplam),
+                      matrahKodu = kod,
+                      matrahAdi = ad,
+                      eslesmeKaynagi = kaynak,
+                      dosyaAdi = dosyaAdi
+                  )
+              }
+
+              private fun parseTutar(raw: String): Double {
+                  val norm = if (raw.contains(",") && raw.contains(".")) {
+                      raw.replace(".", "").replace(",", ".")
+                  } else {
+                      raw.replace(",", ".")
+                  }
+                  return norm.toDoubleOrNull() ?: 0.0
+              }
+
+              private fun fmt(v: Double): String = String.format(Locale.US, "%.2f", v)
+          }
+          EOF
+
+          cat <<'EOF' > app/src/main/java/com/muhasebe/fisokuyucu/MainActivity.kt
+          package com.muhasebe.fisokuyucu
+
+          import android.net.Uri
+          import android.os.Bundle
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import android.widget.Toast
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.appcompat.app.AlertDialog
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.content.FileProvider
+          import com.google.mlkit.vision.common.InputImage
+          import com.google.mlkit.vision.text.TextRecognition
+          import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+          import java.io.File
+
+          class MainActivity : AppCompatActivity() {
+
+              private lateinit var depo: EslesmeDeposu
+              private var sonDosyaAdi: String = "fis.jpg"
+              private var kameraUri: Uri? = null
+
+              private lateinit var etTarih: EditText
+              private lateinit var etFisNo: EditText
+              private lateinit var etVkn: EditText
+              private lateinit var etUnvan: EditText
+              private lateinit var etMatrahTop: EditText
+              private lateinit var etKdvTop: EditText
+              private lateinit var etToplam: EditText
+              private lateinit var etKod: EditText
+              private lateinit var etAd: EditText
+              private lateinit var tvDurum: TextView
+
+              private var sonKayit: FisKayit? = null
+
+              private val galeriSec = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+                  uri?.let {
+                      sonDosyaAdi = it.lastPathSegment?.substringAfterLast('/') ?: "galeri_fis.jpg"
+                      ocrCalistir(it)
+                  }
+              }
+
+              private val kameraCek = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+                  if (ok) kameraUri?.let { ocrCalistir(it) }
+              }
+
+              private val csvSec = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+                  uri?.let {
+                      val text = contentResolver.openInputStream(it)?.bufferedReader()?.readText().orEmpty()
+                      val adet = depo.csvIceAktar(text)
+                      Toast.makeText(this, "$adet hesap planı kuralı içe aktarıldı", Toast.LENGTH_SHORT).show()
+                  }
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  depo = EslesmeDeposu(this)
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(32, 48, 32, 48)
+                  }
+
+                  tvDurum = TextView(this).apply { text = "FisOkuyucu Hazır (Çevrimdışı OCR)" }
+                  root.addView(tvDurum)
+
+                  val btnKamera = Button(this).apply { text = "Kamera ile Fiş Çek" }
+                  val btnGaleri = Button(this).apply { text = "Galeriden Fiş Seç" }
+                  val btnCsvImport = Button(this).apply { text = "Hesap Planı CSV İçe Aktar" }
+                  val btnManuelKural = Button(this).apply { text = "Manuel Kod / Kelime Ekle" }
+
+                  root.addView(btnKamera)
+                  root.addView(btnGaleri)
+                  root.addView(btnCsvImport)
+                  root.addView(btnManuelKural)
+
+                  etTarih = alanEkle(root, "Tarih")
+                  etFisNo = alanEkle(root, "Fiş No")
+                  etVkn = alanEkle(root, "VKN / TCKN")
+                  etUnvan = alanEkle(root, "Satıcı Ünvan")
+                  etMatrahTop = alanEkle(root, "Matrah Toplam")
+                  etKdvTop = alanEkle(root, "KDV Toplam")
+                  etToplam = alanEkle(root, "Toplam")
+                  etKod = alanEkle(root, "Matrah Kodu")
+                  etAd = alanEkle(root, "Matrah Adı")
+
+                  val btnOnayKaydet = Button(this).apply { text = "Onayla ve CSV'ye Tek Satır Ekle" }
+                  root.addView(btnOnayKaydet)
+
+                  setContentView(ScrollView(this).apply { addView(root) })
+
+                  btnKamera.setOnClickListener {
+                      val dir = File(cacheDir, "receipts").apply { mkdirs() }
+                      val file = File(dir, "fis_${System.currentTimeMillis()}.jpg")
+                      sonDosyaAdi = file.name
+                      kameraUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+                      kameraCek.launch(kameraUri)
+                  }
+                  btnGaleri.setOnClickListener { galeriSec.launch("image/*") }
+                  btnCsvImport.setOnClickListener { csvSec.launch("text/*") }
+                  btnManuelKural.setOnClickListener { manuelKuralDialog() }
+                  btnOnayKaydet.setOnClickListener { onaylaVeKaydet() }
+              }
+
+              private fun alanEkle(parent: LinearLayout, hint: String): EditText =
+                  EditText(this).apply {
+                      this.hint = hint
+                      parent.addView(this)
+                  }
+
+              private fun ocrCalistir(uri: Uri) {
+                  tvDurum.text = "OCR okunuyor..."
+                  val image = InputImage.fromFilePath(this, uri)
+                  val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                  recognizer.process(image)
+                      .addOnSuccessListener { result ->
+                          val kayit = FisParser.ayristir(result.text, sonDosyaAdi, depo)
+                          sonKayit = kayit
+                          etTarih.setText(kayit.tarih)
+                          etFisNo.setText(kayit.fisNo)
+                          etVkn.setText(kayit.vknTckn)
+                          etUnvan.setText(kayit.saticiUnvan)
+                          etMatrahTop.setText(kayit.matrahToplam)
+                          etKdvTop.setText(kayit.kdvToplam)
+                          etToplam.setText(kayit.toplam)
+                          etKod.setText(kayit.matrahKodu)
+                          etAd.setText(kayit.matrahAdi)
+                          tvDurum.text = "Eşleşme: ${kayit.eslesmeKaynagi}"
+                      }
+                      .addOnFailureListener {
+                          tvDurum.text = "OCR hatası: ${it.localizedMessage}"
+                      }
+              }
+
+              private fun manuelKuralDialog() {
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(32, 16, 32, 16)
+                  }
+                  val eKod = EditText(this).apply { hint = "Kod (örn: 770)" }
+                  val eAd = EditText(this).apply { hint = "Ad (örn: Kırtasiye)" }
+                  val eKelime = EditText(this).apply { hint = "Anahtar kelime (örn: kırtasiye)" }
+                  box.addView(eKod); box.addView(eAd); box.addView(eKelime)
+
+                  AlertDialog.Builder(this)
+                      .setTitle("Manuel Kural Ekle")
+                      .setView(box)
+                      .setPositiveButton("Kaydet") { _, _ ->
+                          val plan = depo.hesapPlaniGetir().toMutableList()
+                          plan.add(0, HesapKurali(eKod.text.toString().trim(), eAd.text.toString().trim(), eKelime.text.toString().trim()))
+                          depo.hesapPlaniKaydet(plan)
+                          Toast.makeText(this, "Kural kaydedildi", Toast.LENGTH_SHORT).show()
+                      }
+                      .setNegativeButton("İptal", null)
+                      .show()
+              }
+
+              private fun onaylaVeKaydet() {
+                  val temel = sonKayit ?: FisKayit(dosyaAdi = sonDosyaAdi)
+                  val onayli = temel.copy(
+                      tarih = etTarih.text.toString().trim(),
+                      fisNo = etFisNo.text.toString().trim(),
+                      vknTckn = etVkn.text.toString().trim(),
+                      saticiUnvan = etUnvan.text.toString().trim(),
+                      matrahToplam = etMatrahTop.text.toString().trim(),
+                      kdvToplam = etKdvTop.text.toString().trim(),
+                      toplam = etToplam.text.toString().trim(),
+                      matrahKodu = etKod.text.toString().trim(),
+                      matrahAdi = etAd.text.toString().trim()
+                  )
+                  depo.onayKaydet(onayli.vknTckn, onayli.saticiUnvan, onayli.matrahKodu, onayli.matrahAdi)
+                  val dosya = CsvExporter.satirEkle(this, onayli)
+                  Toast.makeText(this, "Kaydedildi: ${dosya.name}", Toast.LENGTH_LONG).show()
+              }
+          }
+          EOF
+
+      - name: Wrapper Olustur ve APK Derle
+        run: |
+          gradle wrapper --gradle-version 8.9 --distribution-type bin
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: APK Dosyasini Yukle
+        uses: actions/upload-artifact@v4
+        with:
+          name: FisOkuyucu-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
